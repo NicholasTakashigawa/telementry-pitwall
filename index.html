@@ -72,6 +72,17 @@
     body:not(.overlay) #laps{max-height:300px}
     #lapgrid{grid-template-columns:repeat(2,1fr)!important}
   }
+  /* ---------- overlay ringkas: ?overlay=mini ---------- */
+  body.mini main{display:flex;flex-direction:column;gap:0;width:340px;height:auto;margin:8px;padding:10px 14px;
+       background:rgba(8,10,14,var(--alpha,.6));border-radius:12px}
+  body.overlay.mini section{display:none;background:none;border:0;padding:0}
+  body.overlay.mini #hero,body.overlay.mini #lap{display:flex}
+  body.mini #gear{font-size:48px}  body.mini #spd{font-size:44px}
+  body.mini .bars{margin:6px 0 8px}  body.mini .bar{height:7px}
+  body.mini #lapgrid{grid-template-columns:repeat(2,1fr)!important;gap:4px 12px}
+  body.mini #lapgrid .cell:nth-child(4){display:none}
+  body.mini .cell .v{font-size:22px}
+  body.mini{text-shadow:0 1px 3px #000}
 </style>
 </head>
 <body>
@@ -119,10 +130,17 @@
   // Harus broker yang sama dengan BROKER_HOST di src/relay.hpp
   var BROKER_WS = 'wss://broker.emqx.io:8084/mqtt';
   var q = new URLSearchParams(location.search);
-  var overlay = q.get('overlay') === '1';
+  var mini = q.get('overlay') === 'mini';
+  var overlay = mini || q.get('overlay') === '1';
+  var RASIO = parseFloat(q.get('rasio')) || 1;     // &rasio=1.2 mengalikan kecepatan di halaman ini
   var code = (q.get('code') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
   if (overlay) {
     document.body.classList.add('overlay');
+    if (mini) {
+      document.body.classList.add('mini');
+      var bg = parseFloat(q.get('bg'));              // 0 = bening, 1 = pekat
+      if (bg >= 0 && bg <= 1) document.body.style.setProperty('--alpha', bg);
+    }
     if (q.get('map') === '0') document.body.classList.add('nomap');
     if (q.get('g') === '0') document.body.classList.add('nog');
   }
@@ -240,7 +258,7 @@
     var mph = d.mph === 1;
     set('unit', String(mph ? 'mph' : 'km/h'));
     set('gear', String(d.gear));
-    set('spd', String(Math.round(d.kph * (mph ? 0.621371 : 1))));
+    set('spd', String(Math.round(d.kph * (mph ? 0.621371 : 1) * RASIO)));
     bar('brpm', d.rpm);
     bar('bbrk', d.brk);
     bar('bgas', d.gas);
@@ -262,7 +280,7 @@
     for (var i = m.laps.length - 1; i >= 0; i--) {
       var l = m.laps[i];
       html += '<tr' + (Math.abs(l.time - m.best) < 0.0005 ? ' class="best"' : '') + '><td>' + l.n + '</td><td>' +
-              fmt(l.time) + '</td><td>' + l.top + '</td><td>' + l.gmax.toFixed(2) + '</td></tr>';
+              fmt(l.time) + '</td><td>' + Math.round(l.top * RASIO) + '</td><td>' + l.gmax.toFixed(2) + '</td></tr>';
     }
     tb.innerHTML = html;
     var pts = m.track || [];
@@ -364,7 +382,7 @@
   function frame(){
     var d = sample();
     if (d) { tel = d; show(d); }
-    drawMap(); drawGraph(); drawG();
+    if (!mini) { drawMap(); drawGraph(); drawG(); }
     if (driverOn && lastRx && performance.now() - lastRx > 2500) $('state').textContent = 'tidak ada data dari game';
     requestAnimationFrame(frame);
   }
