@@ -30,7 +30,7 @@
   #gear{font-size:78px;line-height:1}  #spd{font-size:64px;line-height:1}  #unit{color:var(--sub);font-size:16px}
   .bars{display:flex;gap:6px;width:100%;margin-top:10px}
   .bar{flex:1;height:10px;background:#222a33;border-radius:5px;overflow:hidden;position:relative}
-  .bar i{position:absolute;left:0;top:0;bottom:0;width:0}
+  .bar i{position:absolute;left:0;top:0;bottom:0;width:100%;transform-origin:left;transform:scaleX(0)}
   #lapgrid{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;height:100%;align-items:center}
   .cell small{display:block;color:var(--sub);font-size:11px;letter-spacing:.14em}
   .cell .v{font-size:34px;font-weight:800;font-variant-numeric:tabular-nums}
@@ -193,8 +193,18 @@
     });
   }
 
+  // ---------- penghalusan: data 10x/detik ditampilkan 60 fps dengan jeda kecil ----------
+  var DELAY = 0.18;                 // detik; naikkan kalau masih patah-patah di internet lambat
+  var buf = [], offset = null, renderT = 0;
   function onTel(d){
-    tel = d; lastRx = performance.now();
+    var nowS = performance.now() / 1000;
+    var prev = buf[buf.length - 1];
+    if (prev && (d.t < prev.t || d.t - prev.t > 1)) { buf = []; offset = null; if (d.t < prev.t) hist = []; }
+    var o = nowS - d.t;             // selisih jam browser vs game; ambil yang tercepat, naik pelan kalau latensi berubah
+    offset = (offset === null || o < offset) ? o : offset + (o - offset) * 0.01;
+    buf.push(d);
+    if (buf.length > 50) buf.shift();
+    lastRx = performance.now();
     if (d['in']) {
       hist.push({t:d.t, gas:d.gas, brk:d.brk, kph:d.kph, gl:d.gl, gn:d.gn});
       var cut = d.t - 70;
@@ -202,23 +212,48 @@
       var g = Math.sqrt(d.gl*d.gl + d.gn*d.gn);
       if (g > gPeak) gPeak = g;
     }
+  }
+
+  var LERP = ['kph','gas','brk','rpm','steer','gl','gn','x','y','fx','fy','lt','d'];
+  function sample(){
+    if (!buf.length) return null;
+    renderT = performance.now() / 1000 - offset - DELAY;
+    while (buf.length > 2 && buf[1].t <= renderT) buf.shift();
+    var a = buf[0], b = buf[1];
+    if (!b || renderT <= a.t) return a;
+    if (renderT >= b.t) return b;   // data telat: tahan, jangan menebak
+    var k = (renderT - a.t) / (b.t - a.t);
+    // naik/turun mobil, teleport, atau lap baru: jangan diinterpolasi
+    if (a['in'] !== b['in'] || a.lap !== b.lap || Math.abs(b.x - a.x) + Math.abs(b.y - a.y) > 60) return a;
+    var o = {};
+    for (var key in a) o[key] = a[key];
+    LERP.forEach(function(n){ if (a[n] !== null && b[n] !== null) o[n] = a[n] + (b[n] - a[n]) * k; });
+    o.t = renderT;
+    return o;
+  }
+
+  var shown = {};
+  function set(id, text){ if (shown[id] !== text) { shown[id] = text; $(id).textContent = text; } }
+  function bar(id, v){ $(id).style.transform = 'scaleX(' + Math.max(0, Math.min(100, v)) / 100 + ')'; }
+
+  function show(d){
     var mph = d.mph === 1;
-    $('unit').textContent = mph ? 'mph' : 'km/h';
-    $('gear').textContent = d.gear;
-    $('spd').textContent = Math.round(d.kph * (mph ? 0.621371 : 1));
-    $('brpm').style.width = d.rpm + '%';
-    $('bbrk').style.width = d.brk + '%';
-    $('bgas').style.width = d.gas + '%';
-    $('lapn').textContent = d.lap > 0 ? d.lap : '–';
-    $('lapt').textContent = d.lap > 0 ? fmt(d.lt) : '–';
+    set('unit', String(mph ? 'mph' : 'km/h'));
+    set('gear', String(d.gear));
+    set('spd', String(Math.round(d.kph * (mph ? 0.621371 : 1))));
+    bar('brpm', d.rpm);
+    bar('bbrk', d.brk);
+    bar('bgas', d.gas);
+    set('lapn', String(d.lap > 0 ? d.lap : '–'));
+    set('lapt', String(d.lap > 0 ? fmt(d.lt) : '–'));
     var de = $('delta');
-    de.textContent = fmtDelta(d.d);
+    set('delta', fmtDelta(d.d));
     de.className = 'v' + (d.d === null ? '' : (d.d > 0 ? ' pos' : ' neg'));
-    $('last').textContent = fmt(d.last);
-    $('best').textContent = fmt(d.best);
-    $('gl').textContent = d.gl.toFixed(1);
-    $('gn').textContent = d.gn.toFixed(1);
-    $('gpk').textContent = gPeak.toFixed(1);
+    set('last', String(fmt(d.last)));
+    set('best', String(fmt(d.best)));
+    set('gl', String(d.gl.toFixed(1)));
+    set('gn', String(d.gn.toFixed(1)));
+    set('gpk', String(gPeak.toFixed(1)));
   }
 
   function onMeta(m){
@@ -290,15 +325,16 @@
     ctx.strokeStyle = '#232a33'; ctx.lineWidth = 1;
     for (var i = 1; i < 4; i++) { var y = h*i/4; ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(w,y); ctx.stroke(); }
     if (!hist.length) return;
-    var tNow = hist[hist.length-1].t;
+    var tNow = tel ? renderT : hist[hist.length-1].t;
     function line(key, color, scale, lw){
       ctx.strokeStyle = color; ctx.lineWidth = lw*c.dpr; ctx.lineJoin = 'round'; ctx.beginPath();
       var started = false;
       for (var k = 0; k < hist.length; k++) {
-        var p = hist[k], age = tNow - p.t; if (age > span) continue;
+        var p = hist[k], age = tNow - p.t; if (age > span || age < 0) continue;
         var x = w - (age/span)*w, y = h - Math.max(0, Math.min(1, p[key]/scale)) * (h-4) - 2;
         if (!started) { ctx.moveTo(x,y); started = true; } else ctx.lineTo(x,y);
       }
+      if (started && tel && tel['in']) ctx.lineTo(w, h - Math.max(0, Math.min(1, tel[key]/scale)) * (h-4) - 2);
       ctx.stroke();
     }
     line('kph', '#ffffff', 260, 2);
@@ -313,19 +349,21 @@
     [1, .5].forEach(function(f){ ctx.beginPath(); ctx.arc(cx,cy,r*f,0,6.283); ctx.stroke(); });
     ctx.beginPath(); ctx.moveTo(cx-r,cy); ctx.lineTo(cx+r,cy); ctx.moveTo(cx,cy-r); ctx.lineTo(cx,cy+r); ctx.stroke();
     if (!hist.length) return;
-    var tNow = hist[hist.length-1].t;
+    var tNow = tel ? renderT : hist[hist.length-1].t;
     ctx.fillStyle = 'rgba(25,211,197,.35)';
     for (var i = 0; i < hist.length; i++) {
-      var p = hist[i], age = tNow - p.t; if (age > 3) continue;
+      var p = hist[i], age = tNow - p.t; if (age > 3 || age < 0) continue;
       var px = cx + Math.max(-1,Math.min(1,p.gl/R))*r, py = cy + Math.max(-1,Math.min(1,p.gn/R))*r;
       ctx.beginPath(); ctx.arc(px,py,(2+ (1-age/3)*2)*c.dpr,0,6.283); ctx.fill();
     }
-    var l = hist[hist.length-1];
+    var l = tel || hist[hist.length-1];
     ctx.fillStyle = '#ffb21a'; ctx.beginPath();
     ctx.arc(cx + Math.max(-1,Math.min(1,l.gl/R))*r, cy + Math.max(-1,Math.min(1,l.gn/R))*r, 7*c.dpr, 0, 6.283); ctx.fill();
   }
 
   function frame(){
+    var d = sample();
+    if (d) { tel = d; show(d); }
     drawMap(); drawGraph(); drawG();
     if (driverOn && lastRx && performance.now() - lastRx > 2500) $('state').textContent = 'tidak ada data dari game';
     requestAnimationFrame(frame);
