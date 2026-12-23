@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zen Telemetry — Pit Wall</title>
+<style>
+  :root{--bg:#0b0d10;--panel:#14181d;--line:#232a33;--txt:#eef2f6;--sub:#8b97a6;
+        --gas:#2fe05a;--brk:#ff3b3b;--spd:#ffffff;--acc:#19d3c5;--good:#3ddc5a;--bad:#ff5a5a;--purple:#b46bff}
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{background:var(--bg);color:var(--txt);font:14px/1.3 "Segoe UI",system-ui,sans-serif;overflow:hidden}
+  header{display:flex;align-items:center;gap:12px;padding:8px 14px;border-bottom:1px solid var(--line);background:#0f1318}
+  header b{letter-spacing:.14em;font-size:13px}
+  #dot{width:10px;height:10px;border-radius:50%;background:#666}
+  #dot.on{background:var(--good);box-shadow:0 0 8px var(--good)}
+  #state{color:var(--sub);font-size:12px}
+  header .sp{flex:1}
+  header select,header button{background:#1b2128;color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:3px 8px;font:inherit}
+  main{display:grid;gap:10px;padding:10px;height:calc(100% - 44px);
+       grid-template-columns:minmax(260px,1fr) minmax(420px,2fr) minmax(260px,1fr);
+       grid-template-rows:auto 1fr 1fr;grid-template-areas:"hero lap lap" "map graph g" "map laps g"}
+  section{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px;min-height:0;display:flex;flex-direction:column}
+  section h3{font-size:11px;letter-spacing:.16em;color:var(--sub);font-weight:600;margin-bottom:6px}
+  #hero{grid-area:hero;align-items:center;justify-content:center}
+  #lap{grid-area:lap}  #map{grid-area:map}  #graph{grid-area:graph}  #gc{grid-area:g}  #laps{grid-area:laps}
+  canvas{width:100%;flex:1;min-height:0;display:block}
+  .big{font-weight:800;font-variant-numeric:tabular-nums}
+  #hero .row{display:flex;align-items:baseline;gap:14px}
+  #gear{font-size:78px;line-height:1}  #spd{font-size:64px;line-height:1}  #unit{color:var(--sub);font-size:16px}
+  .bars{display:flex;gap:6px;width:100%;margin-top:10px}
+  .bar{flex:1;height:10px;background:#222a33;border-radius:5px;overflow:hidden;position:relative}
+  .bar i{position:absolute;left:0;top:0;bottom:0;width:0}
+  #lapgrid{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;height:100%;align-items:center}
+  .cell small{display:block;color:var(--sub);font-size:11px;letter-spacing:.14em}
+  .cell .v{font-size:34px;font-weight:800;font-variant-numeric:tabular-nums}
+  #delta.neg{color:var(--good)} #delta.pos{color:var(--bad)}
+  #lapsWrap{overflow:auto;flex:1}
+  table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+  th{color:var(--sub);font-weight:600;font-size:11px;letter-spacing:.1em;text-align:right;padding:3px 6px;position:sticky;top:0;background:var(--panel)}
+  td{text-align:right;padding:3px 6px;border-top:1px solid var(--line)}
+  th:first-child,td:first-child{text-align:left}
+  tr.best td{color:var(--purple);font-weight:700}
+  .legend{display:flex;gap:12px;font-size:11px;color:var(--sub);margin-top:4px}
+  .legend i{display:inline-block;width:14px;height:3px;border-radius:2px;margin-right:5px;vertical-align:middle}
+  .gv{display:flex;justify-content:space-around;font-size:12px;color:var(--sub);margin-top:4px}
+  .gv b{color:var(--txt);font-size:16px}
+
+  /* ---------- mode overlay (OBS Browser Source) ---------- */
+  body.overlay{background:transparent}
+  body.overlay header{display:none}
+  body.overlay main{height:100%;padding:0;gap:8px;
+       grid-template-columns:300px 1fr 230px;grid-template-rows:auto 1fr;
+       grid-template-areas:"hero lap lap" "map graph g"}
+  body.overlay section{background:rgba(8,10,14,.78);border-color:rgba(255,255,255,.08)}
+  body.overlay #laps{display:none}
+  body.overlay .cell .v{font-size:28px}
+  body.overlay #gear{font-size:64px} body.overlay #spd{font-size:52px}
+  body.overlay.nomap #map{display:none} body.overlay.nog #gc{display:none}
+  #join{position:fixed;inset:0;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:20px;z-index:5}
+  #join[hidden]{display:none}
+  #join form{display:flex;flex-direction:column;gap:10px;width:min(320px,100%);text-align:center}
+  #join input,#join button{font:700 22px system-ui,sans-serif;padding:10px;border-radius:8px;border:1px solid var(--line);text-align:center}
+  #join input{background:var(--panel);color:var(--txt);letter-spacing:.2em;text-transform:uppercase}
+  #join button{background:var(--acc);color:#04201d;cursor:pointer}
+  #join small{color:var(--sub)}
+  @media (max-width:900px){
+    body:not(.overlay){overflow:auto}
+    body:not(.overlay) header{flex-wrap:wrap}
+    body:not(.overlay) main{height:auto;grid-template-columns:1fr;grid-template-rows:auto;grid-template-areas:"hero" "lap" "map" "graph" "g" "laps"}
+    body:not(.overlay) #map,body:not(.overlay) #graph,body:not(.overlay) #gc{height:280px}
+    body:not(.overlay) #laps{max-height:300px}
+    #lapgrid{grid-template-columns:repeat(2,1fr)!important}
+  }
+</style>
+</head>
+<body>
+<div id="join" hidden><form id="jf">
+  <b>ZEN TELEMETRY · PIT WALL</b>
+  <input id="code" maxlength="8" autocomplete="off" spellcheck="false" placeholder="KODE" aria-label="Kode pit wall">
+  <button>Lihat pit wall</button>
+  <small>Kode didapat dari driver yang mengetik /pitwall di game.</small>
+</form></div>
+<header>
+  <span id="dot"></span><b>ZEN TELEMETRY · PIT WALL</b><span id="state">menghubungkan…</span>
+  <span class="sp"></span>
+  <button id="other">Ganti kode</button>
+  <label>Grafik <select id="win"><option>10</option><option>20</option><option selected>30</option><option>60</option></select> dtk</label>
+  <button id="reset">Reset puncak G</button>
+</header>
+<main>
+  <section id="hero">
+    <div class="row"><span class="big" id="gear">N</span><span class="big" id="spd">0</span><span id="unit">km/h</span></div>
+    <div class="bars">
+      <div class="bar" title="RPM"><i id="brpm" style="background:#ff9f1a"></i></div>
+      <div class="bar" title="Rem"><i id="bbrk" style="background:var(--brk)"></i></div>
+      <div class="bar" title="Gas"><i id="bgas" style="background:var(--gas)"></i></div>
+    </div>
+  </section>
+  <section id="lap">
+    <div id="lapgrid">
+      <div class="cell"><small>LAP</small><div class="v" id="lapn">–</div></div>
+      <div class="cell"><small>WAKTU LAP</small><div class="v" id="lapt">0:00.000</div></div>
+      <div class="cell"><small>DELTA</small><div class="v" id="delta">–</div></div>
+      <div class="cell"><small>LAP TERAKHIR</small><div class="v" id="last">–</div></div>
+      <div class="cell"><small>TERBAIK</small><div class="v" id="best" style="color:var(--purple)">–</div></div>
+    </div>
+  </section>
+  <section id="map"><h3>LINTASAN</h3><canvas id="cmap"></canvas></section>
+  <section id="graph"><h3>GAS · REM · KECEPATAN</h3><canvas id="cgraph"></canvas>
+    <div class="legend"><span><i style="background:var(--gas)"></i>Gas</span><span><i style="background:var(--brk)"></i>Rem</span><span><i style="background:var(--spd)"></i>Kecepatan</span></div></section>
+  <section id="gc"><h3>G-FORCE</h3><canvas id="cg"></canvas>
+    <div class="gv"><span>Lateral <b id="gl">0.0</b></span><span>Longitudinal <b id="gn">0.0</b></span><span>Puncak <b id="gpk">0.0</b></span></div></section>
+  <section id="laps"><h3>CATATAN LAP</h3><div id="lapsWrap"><table><thead><tr><th>LAP</th><th>WAKTU</th><th>TOP</th><th>MAX G</th></tr></thead><tbody id="tb"></tbody></table></div></section>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.15.1/dist/mqtt.min.js"></script>
+<script>
+(function(){
+  // Harus broker yang sama dengan BROKER_HOST di src/relay.hpp
+  var BROKER_WS = 'wss://broker.emqx.io:8084/mqtt';
+  var q = new URLSearchParams(location.search);
+  var overlay = q.get('overlay') === '1';
+  var code = (q.get('code') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+  if (overlay) {
+    document.body.classList.add('overlay');
+    if (q.get('map') === '0') document.body.classList.add('nomap');
+    if (q.get('g') === '0') document.body.classList.add('nog');
+  }
+  var $ = function(id){ return document.getElementById(id); };
+  var winSel = $('win');
+  if (q.get('win')) winSel.value = q.get('win');
+
+  var hist = [];            // {t,gas,brk,kph,gl,gn}
+  var tel = null, meta = {laps:[],track:[],gate:null,best:0,last:0};
+  var gPeak = 0, lastRx = 0, bounds = null;
+
+  function fmt(t){
+    if (!t || t <= 0) return '–';
+    var m = Math.floor(t/60), s = t - m*60;
+    return m + ':' + (s < 10 ? '0' : '') + s.toFixed(3);
+  }
+  function fmtDelta(d){
+    if (d === null || d === undefined) return '–';
+    return (d > 0 ? '+' : '−') + Math.abs(d).toFixed(3);
+  }
+
+  // Broker publik: siapa pun bisa mengirim ke topik, jadi semua nilai dipaksa ke tipe yang benar.
+  function num(v){ v = Number(v); return isFinite(v) ? v : 0; }
+  function cleanTel(d){
+    var o = {};
+    ['t','in','mph','kph','gas','brk','rpm','steer','gl','gn','x','y','fx','fy','lap','lt','last','best'].forEach(function(k){ o[k] = num(d[k]); });
+    o.gear = String(d.gear).slice(0, 2);
+    o.d = (d.d === null || d.d === undefined) ? null : num(d.d);
+    return o;
+  }
+  function cleanMeta(m){
+    var g = m.gate;
+    return {
+      best: num(m.best), last: num(m.last),
+      laps: (m.laps || []).slice(-200).map(function(l){ return {n:num(l.n), time:num(l.time), top:num(l.top), gmax:num(l.gmax)}; }),
+      gate: g ? {x:num(g.x), y:num(g.y), fx:num(g.fx), fy:num(g.fy), w:num(g.w)} : null,
+      track: (m.track || []).slice(0, 2000).map(function(p){ return [num(p[0]), num(p[1])]; })
+    };
+  }
+
+  function status(on, text){
+    $('dot').classList.toggle('on', on);
+    $('state').textContent = text;
+  }
+
+  var driverOn = false;
+  function connect(){
+    var base = 'zentel/v1/' + code + '/';
+    if (!window.mqtt) { status(false, 'library gagal dimuat, muat ulang halaman'); return; }
+    var client = mqtt.connect(BROKER_WS, {reconnectPeriod: 2000, connectTimeout: 8000});
+    client.on('connect', function(){
+      status(false, 'menunggu driver ' + code + '… (cek kode, pit wall harus menyala)');
+      client.subscribe([base + 'status', base + 'meta', base + 'tel']);
+    });
+    client.on('close', function(){ status(false, 'terputus, mencoba lagi…'); });
+    client.on('message', function(topic, payload){
+      var kind = topic.slice(base.length), text = payload.toString();
+      try {
+        if (kind === 'status') {
+          driverOn = text === '1';
+          if (!driverOn) status(false, 'pit wall ' + code + ' dimatikan driver / game ditutup');
+          else status(true, 'terhubung ke ' + code);
+        } else if (text && text.length < 65536) {
+          if (kind === 'meta') onMeta(cleanMeta(JSON.parse(text)));
+          else if (kind === 'tel') { onTel(cleanTel(JSON.parse(text))); status(true, 'terhubung ke ' + code); }
+        }
+      } catch (e) { console.warn('data tidak valid', e); }
+    });
+  }
+
+  function onTel(d){
+    tel = d; lastRx = performance.now();
+    if (d['in']) {
+      hist.push({t:d.t, gas:d.gas, brk:d.brk, kph:d.kph, gl:d.gl, gn:d.gn});
+      var cut = d.t - 70;
+      while (hist.length && hist[0].t < cut) hist.shift();
+      var g = Math.sqrt(d.gl*d.gl + d.gn*d.gn);
+      if (g > gPeak) gPeak = g;
+    }
+    var mph = d.mph === 1;
+    $('unit').textContent = mph ? 'mph' : 'km/h';
+    $('gear').textContent = d.gear;
+    $('spd').textContent = Math.round(d.kph * (mph ? 0.621371 : 1));
+    $('brpm').style.width = d.rpm + '%';
+    $('bbrk').style.width = d.brk + '%';
+    $('bgas').style.width = d.gas + '%';
+    $('lapn').textContent = d.lap > 0 ? d.lap : '–';
+    $('lapt').textContent = d.lap > 0 ? fmt(d.lt) : '–';
+    var de = $('delta');
+    de.textContent = fmtDelta(d.d);
+    de.className = 'v' + (d.d === null ? '' : (d.d > 0 ? ' pos' : ' neg'));
+    $('last').textContent = fmt(d.last);
+    $('best').textContent = fmt(d.best);
+    $('gl').textContent = d.gl.toFixed(1);
+    $('gn').textContent = d.gn.toFixed(1);
+    $('gpk').textContent = gPeak.toFixed(1);
+  }
+
+  function onMeta(m){
+    meta = m;
+    var tb = $('tb'), html = '';
+    for (var i = m.laps.length - 1; i >= 0; i--) {
+      var l = m.laps[i];
+      html += '<tr' + (Math.abs(l.time - m.best) < 0.0005 ? ' class="best"' : '') + '><td>' + l.n + '</td><td>' +
+              fmt(l.time) + '</td><td>' + l.top + '</td><td>' + l.gmax.toFixed(2) + '</td></tr>';
+    }
+    tb.innerHTML = html;
+    var pts = m.track || [];
+    if (pts.length > 1) {
+      var x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+      for (var j = 0; j < pts.length; j++) {
+        var p = pts[j];
+        if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0];
+        if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1];
+      }
+      bounds = {x0:x0, y0:y0, x1:x1, y1:y1};
+    } else bounds = null;
+  }
+
+  function fit(c){
+    var r = c.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+    var w = Math.max(10, Math.floor(r.width * dpr)), h = Math.max(10, Math.floor(r.height * dpr));
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+    var ctx = c.getContext('2d'); ctx.setTransform(1,0,0,1,0,0);
+    return {ctx:ctx, w:w, h:h, dpr:dpr};
+  }
+
+  function drawMap(){
+    var c = fit($('cmap')), ctx = c.ctx; ctx.clearRect(0,0,c.w,c.h);
+    var b = bounds;
+    if (!b && tel && tel['in']) b = {x0:tel.x-50, x1:tel.x+50, y0:tel.y-50, y1:tel.y+50};
+    if (!b) { ctx.fillStyle = '#8b97a6'; ctx.font = (12*c.dpr)+'px sans-serif'; ctx.fillText('Belum ada data lintasan', 10*c.dpr, 20*c.dpr); return; }
+    if (tel && tel['in']) { b = {x0:Math.min(b.x0,tel.x), x1:Math.max(b.x1,tel.x), y0:Math.min(b.y0,tel.y), y1:Math.max(b.y1,tel.y)}; }
+    var pad = 16*c.dpr, rx = Math.max(b.x1-b.x0, 20), ry = Math.max(b.y1-b.y0, 20);
+    var s = Math.min((c.w-2*pad)/rx, (c.h-2*pad)/ry);
+    var ox = (c.w - rx*s)/2, oy = (c.h - ry*s)/2;
+    function X(x){ return ox + (x-b.x0)*s; }
+    function Y(y){ return c.h - (oy + (y-b.y0)*s); }
+    var pts = meta.track || [];
+    if (pts.length > 1) {
+      ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+      ctx.strokeStyle = '#2a323d'; ctx.lineWidth = 9*c.dpr; ctx.beginPath();
+      for (var i = 0; i < pts.length; i++) { var f = i ? 'lineTo' : 'moveTo'; ctx[f](X(pts[i][0]), Y(pts[i][1])); }
+      ctx.stroke();
+      ctx.strokeStyle = '#586474'; ctx.lineWidth = 2*c.dpr; ctx.stroke();
+    }
+    var g = meta.gate;
+    if (g) {
+      var nx = -g.fy, ny = g.fx;
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 3*c.dpr; ctx.setLineDash([5*c.dpr, 4*c.dpr]); ctx.beginPath();
+      ctx.moveTo(X(g.x - nx*g.w), Y(g.y - ny*g.w)); ctx.lineTo(X(g.x + nx*g.w), Y(g.y + ny*g.w)); ctx.stroke(); ctx.setLineDash([]);
+    }
+    if (tel && tel['in']) {
+      var cx = X(tel.x), cy = Y(tel.y), a = Math.atan2(-tel.fy, tel.fx);   // y layar terbalik
+      ctx.save(); ctx.translate(cx, cy); ctx.rotate(a);
+      ctx.fillStyle = '#19d3c5'; ctx.beginPath();
+      ctx.moveTo(10*c.dpr, 0); ctx.lineTo(-7*c.dpr, 6*c.dpr); ctx.lineTo(-4*c.dpr, 0); ctx.lineTo(-7*c.dpr, -6*c.dpr); ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  function drawGraph(){
+    var c = fit($('cgraph')), ctx = c.ctx, w = c.w, h = c.h; ctx.clearRect(0,0,w,h);
+    var span = parseFloat(winSel.value) || 30;
+    ctx.strokeStyle = '#232a33'; ctx.lineWidth = 1;
+    for (var i = 1; i < 4; i++) { var y = h*i/4; ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(w,y); ctx.stroke(); }
+    if (!hist.length) return;
+    var tNow = hist[hist.length-1].t;
+    function line(key, color, scale, lw){
+      ctx.strokeStyle = color; ctx.lineWidth = lw*c.dpr; ctx.lineJoin = 'round'; ctx.beginPath();
+      var started = false;
+      for (var k = 0; k < hist.length; k++) {
+        var p = hist[k], age = tNow - p.t; if (age > span) continue;
+        var x = w - (age/span)*w, y = h - Math.max(0, Math.min(1, p[key]/scale)) * (h-4) - 2;
+        if (!started) { ctx.moveTo(x,y); started = true; } else ctx.lineTo(x,y);
+      }
+      ctx.stroke();
+    }
+    line('kph', '#ffffff', 260, 2);
+    line('brk', '#ff3b3b', 100, 3);
+    line('gas', '#2fe05a', 100, 3);
+  }
+
+  function drawG(){
+    var c = fit($('cg')), ctx = c.ctx, w = c.w, h = c.h; ctx.clearRect(0,0,w,h);
+    var r = Math.min(w,h)/2 - 8*c.dpr, cx = w/2, cy = h/2, R = 2.0;
+    ctx.strokeStyle = '#2f3844'; ctx.lineWidth = 1.5*c.dpr;
+    [1, .5].forEach(function(f){ ctx.beginPath(); ctx.arc(cx,cy,r*f,0,6.283); ctx.stroke(); });
+    ctx.beginPath(); ctx.moveTo(cx-r,cy); ctx.lineTo(cx+r,cy); ctx.moveTo(cx,cy-r); ctx.lineTo(cx,cy+r); ctx.stroke();
+    if (!hist.length) return;
+    var tNow = hist[hist.length-1].t;
+    ctx.fillStyle = 'rgba(25,211,197,.35)';
+    for (var i = 0; i < hist.length; i++) {
+      var p = hist[i], age = tNow - p.t; if (age > 3) continue;
+      var px = cx + Math.max(-1,Math.min(1,p.gl/R))*r, py = cy + Math.max(-1,Math.min(1,p.gn/R))*r;
+      ctx.beginPath(); ctx.arc(px,py,(2+ (1-age/3)*2)*c.dpr,0,6.283); ctx.fill();
+    }
+    var l = hist[hist.length-1];
+    ctx.fillStyle = '#ffb21a'; ctx.beginPath();
+    ctx.arc(cx + Math.max(-1,Math.min(1,l.gl/R))*r, cy + Math.max(-1,Math.min(1,l.gn/R))*r, 7*c.dpr, 0, 6.283); ctx.fill();
+  }
+
+  function frame(){
+    drawMap(); drawGraph(); drawG();
+    if (driverOn && lastRx && performance.now() - lastRx > 2500) $('state').textContent = 'tidak ada data dari game';
+    requestAnimationFrame(frame);
+  }
+  $('reset').onclick = function(){ gPeak = 0; };
+  $('jf').onsubmit = function(e){
+    e.preventDefault();
+    var c = $('code').value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (c.length !== 8) { $('code').focus(); return; }
+    location.search = '?code=' + c;
+  };
+  $('other').onclick = function(){ location.search = ''; };
+  if (code.length === 8) { connect(); requestAnimationFrame(frame); }
+  else $('join').hidden = false;
+})();
+</script>
+</body>
+</html>
