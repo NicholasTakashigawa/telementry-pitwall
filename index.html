@@ -1,4 +1,4 @@
-<!doctype html><html lang="id"><head><meta charset="utf-8"><title>Pit Wall</title>
+<!doctype html><html lang="id"><head><meta charset="utf-8"><title>Pit Wall v2</title><meta http-equiv="Cache-Control" content="no-cache">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 :root{color-scheme:dark}body{margin:0;padding:10px;background:#0b0d11;color:#eef;font:14px system-ui,sans-serif}
@@ -11,7 +11,7 @@ input,button{font:inherit;padding:6px 10px;border-radius:6px;border:1px solid #3
 .bar{height:10px;background:#252a34;border-radius:5px;margin-top:6px;overflow:hidden}.bar i{display:block;height:100%;width:0}
 canvas{display:block;width:100%;height:320px;touch-action:none}.gr canvas{height:110px}
 </style></head><body>
-<header><b>PIT WALL</b><span id="st">masukkan kode</span>
+<header><b>PIT WALL v2</b><span id="st">masukkan kode</span>
 <form id="f"><input id="code" maxlength="8" size="10" placeholder="KODE" aria-label="Kode"> <button>Buka</button></form></header>
 <div class="row" id="stats"></div><div class="row" id="bars"></div>
 <div class="row big"><div class="box">Lintasan 2D (tampak atas) · ✕ = benturan<canvas id="c2"></canvas></div>
@@ -20,14 +20,16 @@ canvas{display:block;width:100%;height:320px;touch-action:none}.gr canvas{height
 <script src="https://cdn.jsdelivr.net/npm/mqtt@5.15.1/dist/mqtt.min.js"></script>
 <script>
 var BROKER='wss://broker.emqx.io:8084/mqtt';
+var MAXHP=Number(new URLSearchParams(location.search).get('maxhp'))||0;
+var RASIO=0.77, K=0.621371*RASIO;   // km/h -> MPH, lalu dikali rasio
 var $=function(i){return document.getElementById(i)};
 function num(v){v=Number(v);return isFinite(v)?v:0}
 var tel=null,view={},track=[],hits=[],hist=[],yaw=.7,pitch=.9,drag=null;
-var STATS=[['s','Speed km/h'],['ge','Gigi'],['r','RPM'],['T','Waktu run'],['D','Jarak km'],['M','Speed maks'],['A','Rata-rata km/h'],['H','Benturan']];
+var STATS=[['s','Speed MPH'],['ge','Gigi'],['r','RPM'],['T','Waktu run'],['D','Jarak km'],['M','Speed maks MPH'],['A','Rata-rata MPH'],['H','Benturan']];
 STATS.forEach(function(a){$('stats').insertAdjacentHTML('beforeend','<div class="box">'+a[1]+'<strong id="v_'+a[0]+'">-</strong></div>')});
 var BARS=[['h','Health','#3ddc68'],['n','N2O','#2ab7ff'],['g','Throttle','#9be33b'],['b','Rem','#ff4b4b']];
 BARS.forEach(function(a){$('bars').insertAdjacentHTML('beforeend','<div class="box">'+a[1]+' <span id="t_'+a[0]+'">-</span><div class="bar"><i id="b_'+a[0]+'" style="background:'+a[2]+'"></i></div></div>')});
-var GR=[['Throttle / Rem %',[['g','#9be33b'],['b','#ff4b4b']],0,100],['RPM',[['r','#ffb020']],0,8000],['Speed km/h',[['s','#eef']],0,0],['G-force (lateral ungu, depan biru)',[['gl','#c77dff'],['gn','#2ab7ff']],-3,3]];
+var GR=[['Throttle / Rem %',[['g','#9be33b'],['b','#ff4b4b']],0,100],['RPM',[['r','#ffb020']],0,8000],['Speed MPH',[['s','#eef']],0,0],['G-force (lateral ungu, depan biru)',[['gl','#c77dff'],['gn','#2ab7ff']],-3,3]];
 GR.forEach(function(a,i){$('graphs').insertAdjacentHTML('beforeend','<div class="box">'+a[0]+' <span id="gv'+i+'"></span><canvas id="g'+i+'"></canvas></div>')});
 
 function fit(id){var c=$(id),w=c.clientWidth,h=c.clientHeight,d=window.devicePixelRatio||1;
@@ -54,7 +56,7 @@ function drawMap(id,three){
   if(view.x!==undefined){var m=pr([view.x,view.y,view.z]);x.fillStyle='#fff';x.beginPath();x.arc(m[0],m[1],5,0,7);x.fill()}
 }
 function drawGraphs(){
-  var max=hist.reduce(function(m,d){return Math.max(m,d.s)},100),end=hist.length?hist[hist.length-1].t:0;
+  var max=hist.reduce(function(m,d){return Math.max(m,d.s)},60),end=hist.length?hist[hist.length-1].t:0;
   GR.forEach(function(a,i){var k=fit('g'+i),x=k.x,lo=a[2],hi=a[3]||max;
     a[1].forEach(function(s){x.strokeStyle=s[1];x.lineWidth=1.5;x.beginPath();
       hist.forEach(function(d,j){var px=k.w-(end-d.t)/30*k.w,py=k.h-2-(Math.max(lo,Math.min(hi,d[s[0]]))-lo)/(hi-lo)*(k.h-4);if(j)x.lineTo(px,py);else x.moveTo(px,py)});x.stroke()})});
@@ -67,13 +69,15 @@ function frame(){
   set('v_s',''+Math.round(view.s));set('v_ge',''+tel.ge);set('v_r',''+Math.round(view.r));
   var T=tel.T;set('v_T',Math.floor(T/60)+':'+('0'+Math.floor(T%60)).slice(-2));
   set('v_D',(tel.D/1000).toFixed(2));set('v_M',''+Math.round(tel.M));
-  set('v_A',''+Math.round(T>0?tel.D/T*3.6:0));set('v_H',''+hits.length);
+  set('v_A',''+Math.round(T>0?tel.D/T*3.6*K:0));set('v_H',''+hits.length);
   BARS.forEach(function(a){var v=view[a[0]],off=a[0]==='n'&&tel.n<0||!tel['in'];
-    set('t_'+a[0],off?'-':Math.round(v)+'%');$('b_'+a[0]).style.width=(off?0:Math.max(0,v))+'%'});
+    set('t_'+a[0],off?'-':Math.round(v)+'%'+(a[0]==='h'?' ('+Math.round(tel.hp)+' / '+Math.round(tel.max)+' HP)':''));$('b_'+a[0]).style.width=(off?0:Math.max(0,v))+'%'});
   drawMap('c2',false);drawMap('c3',true);drawGraphs();
 }
 function onTel(d){
-  var o={};['t','in','p','s','r','ge','g','b','gl','gn','h','n','x','y','z','T','D','M'].forEach(function(k){o[k]=num(d[k])});
+  var o={};['t','in','p','s','r','ge','g','b','gl','gn','h','H','n','x','y','z','T','D','M'].forEach(function(k){o[k]=num(d[k])});
+  o.s*=K;o.M*=K;
+  o.hp=o.h;o.max=MAXHP||Math.max(1000,o.H);o.h=Math.min(100,o.hp/o.max*100);
   if(tel&&(o.T<tel.T-1||o.t<tel.t)){hist=[];view={}}
   tel=o;
   if(!o.p){hist.push(o);while(hist.length&&o.t-hist[0].t>30)hist.shift()}
